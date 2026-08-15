@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Appeals Console</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📄</text></svg>" />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div id="toast" class="toast" hidden></div>
+
+    <!-- ================= Login ================= -->
+    <section id="auth-view" class="auth-shell" hidden>
+      <div class="auth-card">
+        <h1>Appeals Console</h1>
+        <p class="muted">Denial letters in, clinician-reviewed appeals out.</p>
+
+        <div class="tabs">
+          <button class="tab active" data-authtab="login">Sign in</button>
+          <button class="tab" data-authtab="register">Register a practice</button>
+        </div>
+
+        <form id="login-form" class="stack">
+          <label>Email<input type="email" name="email" required autocomplete="username" /></label>
+          <label>Password<input type="password" name="password" required autocomplete="current-password" /></label>
+          <button class="primary" type="submit">Sign in</button>
+        </form>
+
+        <form id="register-form" class="stack" hidden>
+          <label>Practice name<input name="clinic_name" required /></label>
+          <label>Your name<input name="admin_full_name" required /></label>
+          <label>Email<input type="email" name="admin_email" required autocomplete="username" /></label>
+          <label>Password <span class="muted">(12+ characters)</span>
+            <input type="password" name="admin_password" required autocomplete="new-password" minlength="12" />
+          </label>
+          <div class="row">
+            <label>NPI <span class="muted">optional</span><input name="npi" /></label>
+            <label>Fax <span class="muted">optional</span><input name="fax" /></label>
+          </div>
+          <label>Address <span class="muted">optional</span><input name="address" /></label>
+          <button class="primary" type="submit">Create practice</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- ================= App ================= -->
+    <div id="app-view" hidden>
+      <header class="topbar">
+        <div class="brand">Appeals Console</div>
+        <div class="topbar-right">
+          <span id="whoami" class="muted"></span>
+          <button id="logout" class="ghost">Sign out</button>
+        </div>
+      </header>
+
+      <div id="license-banner" style="padding: 1rem 1.25rem 0" hidden></div>
+
+      <section class="stats" id="stats"></section>
+
+      <main class="layout">
+        <aside class="sidebar">
+          <div class="upload-card">
+            <h2>New denial</h2>
+            <form id="upload-form" class="stack">
+              <input type="file" name="file" accept=".pdf,.txt,.md,.png,.jpg,.jpeg,.tiff,.webp" required />
+              <textarea
+                name="clinical_summary"
+                rows="3"
+                placeholder="Optional: clinical context for the drafter (e.g. failed 6 weeks of PT, imaging shows...)"
+              ></textarea>
+              <button class="primary" type="submit">Upload &amp; draft appeal</button>
+            </form>
+            <p class="hint">
+              PDF with a text layer works best. Scans need OCR configured.
+            </p>
+          </div>
+
+          <div class="filters">
+            <label>Status
+              <select id="status-filter">
+                <option value="">All</option>
+                <option value="needs_review">Awaiting review</option>
+                <option value="processing">Processing</option>
+                <option value="authorized">Authorized</option>
+                <option value="submitted">Submitted</option>
+                <option value="rejected">Rejected</option>
+                <option value="failed">Failed</option>
+              </select>
+            </label>
+          </div>
+
+          <ul id="appeal-list" class="appeal-list"></ul>
+        </aside>
+
+        <section class="detail" id="detail">
+          <div class="empty">Select an appeal, or upload a denial letter to begin.</div>
+        </section>
+      </main>
+    </div>
+
+    <!-- ================= Authorize modal ================= -->
+    <div id="authorize-modal" class="modal" hidden>
+      <div class="modal-card">
+        <h2>Authorize this appeal</h2>
+        <p class="warn" id="authorize-warning" hidden></p>
+        <p>
+          You are about to release this letter for submission to the payer. The exact
+          text shown in the editor will be frozen as the authorized version.
+        </p>
+        <label class="attest">
+          <input type="checkbox" id="attest-box" />
+          <span id="attest-text"></span>
+        </label>
+        <div class="modal-actions">
+          <button class="ghost" id="authorize-cancel">Cancel</button>
+          <button class="primary" id="authorize-confirm" disabled>Authorize</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>

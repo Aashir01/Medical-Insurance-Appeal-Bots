@@ -1,0 +1,26 @@
+# --- web / api ---
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+python-multipart==0.0.20
+itsdangerous==2.2.0
+
+# --- data ---
+SQLAlchemy==2.0.36
+psycopg[binary]==3.2.3
+pydantic[email]==2.10.4
+pydantic-settings==2.7.0
+
+# --- security ---
+argon2-cffi==23.1.0
+cryptography==44.0.0
+
+# --- agents / llm ---
+anthropic==0.122.0
+langgraph==0.2.60
+
+# --- document extraction ---
+pypdf==5.1.0
+
+# --- test / dev ---
+pytest==8.3.4
+httpx==0.28.1

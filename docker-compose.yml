@@ -1,0 +1,38 @@
+# Local stack: the app plus Postgres. Mirrors production shape (Postgres, not
+# SQLite) so you catch dialect issues before you deploy.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: appeals
+      POSTGRES_PASSWORD: appeals
+      POSTGRES_DB: appeals
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U appeals"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    # Not published to the host: the app reaches it over the compose network.
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: development
+      DATABASE_URL: postgresql+psycopg://appeals:appeals@db:5432/appeals
+      # Generate real values before any non-local use:
+      #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+      PHI_ENCRYPTION_KEY: ${PHI_ENCRYPTION_KEY:?set PHI_ENCRYPTION_KEY in .env}
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
+      LLM_PROVIDER: ${LLM_PROVIDER:-deterministic}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5}
+    ports:
+      - "8000:8000"
+
+volumes:
+  pgdata:

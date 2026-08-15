@@ -1,0 +1,39 @@
+# Render blueprint.
+#
+# HIPAA note: Render offers a BAA on its Team/Enterprise plans -- execute it
+# before uploading real PHI, and keep the database private (no public
+# connections). Secrets marked sync:false must be set in the dashboard.
+
+services:
+  - type: web
+    name: medical-appeals-bot
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: standard
+    healthCheckPath: /readyz
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: LLM_PROVIDER
+        value: anthropic
+      - key: ANTHROPIC_MODEL
+        value: claude-opus-5
+      - key: DATABASE_URL
+        fromDatabase:
+          name: appeals-db
+          property: connectionString
+      - key: SESSION_SECRET
+        generateValue: true
+      # Generate locally and paste; Render cannot generate a valid Fernet key.
+      #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+      - key: PHI_ENCRYPTION_KEY
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+
+databases:
+  - name: appeals-db
+    plan: standard
+    ipAllowList: []   # private networking only
