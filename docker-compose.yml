@@ -33,6 +33,38 @@ services:
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5}
     ports:
       - "8000:8000"
+    # The web process no longer runs pipeline work itself -- it queues it.
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers"
+
+  # Without at least one worker, uploaded denials sit in `uploaded` forever.
+  worker:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: development
+      DATABASE_URL: postgresql+psycopg://appeals:appeals@db:5432/appeals
+      PHI_ENCRYPTION_KEY: ${PHI_ENCRYPTION_KEY:?set PHI_ENCRYPTION_KEY in .env}
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
+      LLM_PROVIDER: ${LLM_PROVIDER:-deterministic}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    command: python -m app.worker
+
+  # Deadline alerts, payer follow-ups, and the retention sweep.
+  scheduler:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://appeals:appeals@db:5432/appeals
+      PHI_ENCRYPTION_KEY: ${PHI_ENCRYPTION_KEY:?set PHI_ENCRYPTION_KEY in .env}
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
+    # Hourly is plenty: alerts are day-granular and dedupe per threshold.
+    command: sh -c "while true; do python -m app.worker --sweep; sleep 3600; done"
 
 volumes:
   pgdata:

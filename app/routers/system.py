@@ -10,7 +10,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.db import get_db, engine
+from app.db import engine, get_db, schema_is_current
 from app.deps import Principal, require_admin
 from app.models import AuditLog
 
@@ -24,6 +24,8 @@ class HealthOut(BaseModel):
     llm_provider: str
     llm_model: str | None = None
     phi_encryption: str
+    schema_revision: str
+    schema_current: bool
 
 
 @router.get("/healthz", response_model=HealthOut)
@@ -35,6 +37,11 @@ def healthz(db: Session = Depends(get_db)) -> HealthOut:
     except Exception:  # noqa: BLE001 - health check reports, never raises
         database = "unavailable"
 
+    # Schema state is reported, but deliberately does NOT drive `status`: during
+    # a rolling deploy the new code runs briefly against the old schema, and a
+    # liveness probe that fails then would kill the pod mid-migration. Watch
+    # `schema_current` on a dashboard instead of paging on it.
+    current, revision = schema_is_current(db)
     return HealthOut(
         status="ok" if database == "ok" else "degraded",
         environment=settings.environment,
@@ -42,6 +49,8 @@ def healthz(db: Session = Depends(get_db)) -> HealthOut:
         llm_provider=settings.llm_provider,
         llm_model=settings.anthropic_model if settings.llm_provider == "anthropic" else None,
         phi_encryption="enabled" if settings.phi_encryption_key else "disabled",
+        schema_revision=revision,
+        schema_current=current,
     )
 
 

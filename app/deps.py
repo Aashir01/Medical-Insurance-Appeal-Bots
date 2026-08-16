@@ -91,13 +91,41 @@ def current_principal(
     return Principal(clinic_id=user.clinic_id, user=user)
 
 
-def current_user(principal: Principal = Depends(current_principal)) -> Principal:
+#: Routes a not-yet-enrolled user may reach when MFA is mandatory. Anything
+#: else is blocked until the second factor is active.
+_MFA_EXEMPT_PATHS = (
+    "/api/auth/me",
+    "/api/auth/logout",
+    "/api/auth/mfa/enroll",
+    "/api/auth/mfa/confirm",
+)
+
+
+def current_user(
+    request: Request, principal: Principal = Depends(current_principal)
+) -> Principal:
     """Require an interactive human session (rejects API keys)."""
     if principal.user is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This endpoint requires an interactive user session.",
         )
+
+    # When the deployment mandates MFA, an un-enrolled session may do nothing
+    # except enrol. Enforced here rather than at login so the user can still
+    # obtain the session they need to set it up.
+    from app.config import get_settings
+
+    if get_settings().mfa_required and not principal.user.mfa_enabled:
+        if request.url.path not in _MFA_EXEMPT_PATHS:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "This deployment requires multi-factor authentication. "
+                    "Enrol at /api/auth/mfa/enroll before continuing."
+                ),
+                headers={"X-MFA-Enrollment-Required": "true"},
+            )
     return principal
 
 

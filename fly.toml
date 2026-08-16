@@ -15,6 +15,24 @@ primary_region = "sea"
 [build]
   dockerfile = "Dockerfile"
 
+# Migrations run once per deploy, before the new version takes traffic --
+# never from the web process itself.
+[deploy]
+  release_command = "alembic upgrade head"
+
+[processes]
+  web = "uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips '*'"
+  # Without a worker, uploaded denials are queued and never processed.
+  worker = "python -m app.worker"
+
+# Deadline alerts, payer follow-ups, and the retention sweep. Fly has no cron
+# stanza -- create a scheduled machine once, after the first deploy:
+#
+#   fly machine run . --schedule hourly --command "python -m app.worker --sweep"
+#
+# Without it the queue still drains, but nobody is warned about a filing window
+# closing, which is the failure that costs a claim.
+
 [env]
   ENVIRONMENT = "production"
   DEBUG = "false"
@@ -24,9 +42,11 @@ primary_region = "sea"
 
 [http_service]
   internal_port = 8000
+  processes = ["web"]
   force_https = true
-  # PHI must not sit in a stopped machine's memory; but do not scale to zero if
-  # you rely on in-process background pipeline runs completing after a response.
+  # Pipeline work is durable in Postgres, so a stopped web machine loses
+  # nothing -- but the in-process rate limiter's counters reset with it, so
+  # keep at least one warm.
   auto_stop_machines = false
   auto_start_machines = true
   min_machines_running = 1

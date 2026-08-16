@@ -1,0 +1,16 @@
+{
+  "document": "Aetna\nProvider Appeals Unit\nPO Box 14020, Lexington, KY 40512\n\nDENIAL OF PAYMENT\nDate: 2026-02-24\n\nPatient: Renata Voss\nMember ID: W2298471003\nClaim Number: AET20260224X9\nDate of Service: 2026-01-30\nCPT: 29827\nBilled Amount: $8,150.00\n\nReason for denial: No prior authorization on file for this procedure.\nDenial Code: 197. Services requiring precertification rendered without an\napproved authorization are not eligible for payment.\n\nAppeals must be received within 60 days of this notice.\n",
+  "expected": {
+    "payer_name": "Aetna",
+    "claim_number": "AET20260224X9",
+    "member_id": "W2298471003",
+    "patient_name": "Renata Voss",
+    "denial_category": "prior_authorization",
+    "denial_codes": [
+      "197"
+    ],
+    "total_billed_amount": 8150.0,
+    "appeal_deadline_days": 60,
+    "is_denial_letter": true
+  }
+}

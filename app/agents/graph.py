@@ -25,7 +25,9 @@ from sqlalchemy.orm import Session
 from app.agents import prompts
 from app.agents.llm import LLMError, LLMProvider, sanitize
 from app.agents.schemas import AppealAudit, DenialExtraction
+from app.config import get_settings
 from app.rag import store as rag_store
+from app.services import playbook as playbook_service
 
 logger = logging.getLogger(__name__)
 
@@ -76,11 +78,16 @@ def _node_extract(state: AppealState, deps: PipelineDependencies) -> dict[str, A
     if not text:
         return {"error": "The document contained no readable text."}
 
+    settings = get_settings()
     try:
         result = deps.provider.structured(
             system=prompts.EXTRACTION_SYSTEM,
             prompt=prompts.extraction_prompt(text),
             schema=DenialExtraction,
+            # Structured extraction is not a deep-reasoning task; routing it to a
+            # cheaper model is the single largest cost lever in the pipeline.
+            model=settings.extract_model,
+            effort=settings.anthropic_effort_extract,
         )
     except LLMError as exc:
         return {"error": f"Extraction failed: {exc}"}
@@ -105,11 +112,14 @@ def _node_audit(state: AppealState, deps: PipelineDependencies) -> dict[str, Any
     extraction = state.get("extraction") or {}
     excerpt = sanitize(state["document_text"], limit=8000)
 
+    settings = get_settings()
     try:
         result = deps.provider.structured(
             system=prompts.AUDIT_SYSTEM,
             prompt=prompts.audit_prompt(json.dumps(extraction, indent=2, default=str), excerpt),
             schema=AppealAudit,
+            model=settings.extract_model,
+            effort=settings.anthropic_effort_extract,
         )
     except LLMError as exc:
         return {"error": f"Appeal review failed: {exc}"}
@@ -149,16 +159,36 @@ def _node_retrieve(state: AppealState, deps: PipelineDependencies) -> dict[str, 
 
 def _node_draft(state: AppealState, deps: PipelineDependencies) -> dict[str, Any]:
     """Agent 3 -- write the letter for a clinician to review and sign."""
+    extraction = state.get("extraction") or {}
+    settings = get_settings()
+
+    # What has actually worked against this payer for this denial type. Empty
+    # until the practice has recorded a few outcomes -- the loop has to close
+    # before it can teach anything.
+    try:
+        entry = playbook_service.lookup(
+            deps.db,
+            state.get("clinic_id", ""),
+            extraction.get("payer_name"),
+            extraction.get("denial_category"),
+        )
+        playbook_text = playbook_service.format_for_prompt(entry)
+    except Exception:  # noqa: BLE001 - history is an enhancement, never a blocker
+        logger.exception("Playbook lookup failed; drafting without outcome history")
+        playbook_text = playbook_service.format_for_prompt(None)
+
     try:
         result = deps.provider.text(
             system=prompts.DRAFT_SYSTEM,
             prompt=prompts.draft_prompt(
-                extraction_json=json.dumps(state.get("extraction") or {}, indent=2, default=str),
+                extraction_json=json.dumps(extraction, indent=2, default=str),
                 audit_json=json.dumps(state.get("audit") or {}, indent=2, default=str),
                 retrieved_context=state.get("retrieved_context", ""),
                 clinic_block=state.get("clinic_block", ""),
                 clinical_summary=state.get("clinical_summary"),
+                playbook=playbook_text,
             ),
+            model=settings.draft_model,
         )
     except LLMError as exc:
         return {"error": f"Drafting failed: {exc}"}

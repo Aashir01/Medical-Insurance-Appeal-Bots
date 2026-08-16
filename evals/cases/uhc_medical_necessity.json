@@ -1,0 +1,17 @@
+{
+  "document": "UnitedHealthcare\nAppeals and Grievances Department\nPO Box 30432, Salt Lake City, UT 84130\n\nNOTICE OF ADVERSE BENEFIT DETERMINATION\nDate: 2026-03-02\n\nPatient: Marcus Ellery\nMember ID: UHC884120397\nClaim Number: CLM2026030418\nProvider NPI: 1234567890\nDate of Service: 2026-02-11\nCPT: 64483\nDiagnosis: M54.16\nBilled Amount: $2,480.00\n\nREASON FOR DENIAL: The requested service is not medically necessary based on the\nclinical information submitted. Denial Code: 50\n\nAn appeal must be submitted in writing within 180 days of the date of this notice.\n",
+  "expected": {
+    "payer_name": "UnitedHealthcare",
+    "claim_number": "CLM2026030418",
+    "member_id": "UHC884120397",
+    "patient_name": "Marcus Ellery",
+    "denial_category": "medical_necessity",
+    "denial_codes": [
+      "50"
+    ],
+    "total_billed_amount": 2480.0,
+    "appeal_deadline_days": 180,
+    "provider_npi": "1234567890",
+    "is_denial_letter": true
+  }
+}

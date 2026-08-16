@@ -25,6 +25,10 @@
         <form id="login-form" class="stack">
           <label>Email<input type="email" name="email" required autocomplete="username" /></label>
           <label>Password<input type="password" name="password" required autocomplete="current-password" /></label>
+          <label id="mfa-field" hidden>Authentication code
+            <input name="mfa_code" inputmode="numeric" autocomplete="one-time-code"
+                   placeholder="6-digit code or backup code" />
+          </label>
           <button class="primary" type="submit">Sign in</button>
         </form>
 
@@ -40,6 +44,7 @@
             <label>Fax <span class="muted">optional</span><input name="fax" /></label>
           </div>
           <label>Address <span class="muted">optional</span><input name="address" /></label>
+          <label>Invite code <span class="muted">if required</span><input name="invite_code" /></label>
           <button class="primary" type="submit">Create practice</button>
         </form>
       </div>
@@ -75,6 +80,26 @@
             <p class="hint">
               PDF with a text layer works best. Scans need OCR configured.
             </p>
+
+            <details style="margin-top:.75rem">
+              <summary class="muted" style="cursor:pointer">Bulk import</summary>
+              <form id="batch-form" class="stack" style="margin-top:.6rem">
+                <label>Several denials at once
+                  <input type="file" name="files" multiple
+                         accept=".pdf,.txt,.md,.png,.jpg,.jpeg,.tiff,.webp" required />
+                </label>
+                <button class="ghost" type="submit">Upload batch</button>
+              </form>
+              <form id="remittance-form" class="stack" style="margin-top:.6rem">
+                <label>X12 835 remittance
+                  <input type="file" name="file" accept=".835,.txt,.edi,.rmt" required />
+                </label>
+                <button class="ghost" type="submit">Import remittance</button>
+              </form>
+              <p class="hint">
+                An 835 opens an appeal for every appealable denied claim.
+              </p>
+            </details>
           </div>
 
           <div class="filters">
@@ -117,6 +142,39 @@
           <button class="ghost" id="authorize-cancel">Cancel</button>
           <button class="primary" id="authorize-confirm" disabled>Authorize</button>
         </div>
+      </div>
+    </div>
+
+    <!-- ================= Record outcome ================= -->
+    <div id="outcome-modal" class="modal" hidden>
+      <div class="modal-card">
+        <h2>Record the payer's decision</h2>
+        <p class="muted">
+          This is what turns a filed letter into a tracked recovery: it drives
+          invoicing, the ROI report, and the payer playbook.
+        </p>
+        <form id="outcome-form" class="stack">
+          <label>Outcome
+            <select name="status" required>
+              <option value="won">Won — paid in full</option>
+              <option value="partially_paid">Partially paid</option>
+              <option value="upheld">Upheld — denial stands</option>
+              <option value="no_response">No response from payer</option>
+              <option value="withdrawn">Withdrawn</option>
+            </select>
+          </label>
+          <label>Amount recovered (USD)
+            <input type="number" name="recovered_amount" min="0" step="0.01" />
+          </label>
+          <label>Notes <span class="muted">optional</span>
+            <textarea name="notes" rows="3"
+                      placeholder="Reference number, reviewer, what worked…"></textarea>
+          </label>
+          <div class="modal-actions">
+            <button class="ghost" type="button" id="outcome-cancel">Cancel</button>
+            <button class="primary" type="submit">Record outcome</button>
+          </div>
+        </form>
       </div>
     </div>
 

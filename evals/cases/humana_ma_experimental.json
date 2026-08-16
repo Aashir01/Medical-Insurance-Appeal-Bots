@@ -1,0 +1,17 @@
+{
+  "document": "Humana\nMedicare Advantage Plan\nOrganization Determination Notice\nDate: 2026-04-05\n\nMember: Gloria Sandoval\nMember ID: H445120983\nClaim Number: HUM-2026-0405-77\nDate of Service: 2026-03-19\nCPT: 0light\nBilled Amount: $14,220.00\n\nWe are unable to approve coverage. The requested service is considered\nexperimental and investigational for this indication and is therefore excluded\nunder the plan. Denial Code: 55.\n\nYou or your provider may request a reconsideration within 60 calendar days of\nthe date of this notice.\n",
+  "expected": {
+    "payer_name": "Humana",
+    "claim_number": "HUM-2026-0405-77",
+    "member_id": "H445120983",
+    "patient_name": "Gloria Sandoval",
+    "denial_category": "experimental_investigational",
+    "denial_codes": [
+      "55"
+    ],
+    "total_billed_amount": 14220.0,
+    "appeal_deadline_days": 60,
+    "plan_type": "medicare_advantage",
+    "is_denial_letter": true
+  }
+}

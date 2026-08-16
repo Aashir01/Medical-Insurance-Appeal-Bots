@@ -1,0 +1,6 @@
+{
+  "document": "Dear Dr. Patel,\n\nThank you for seeing Ms. Alvarez in consultation last week. Her blood pressure is\nwell controlled and I have adjusted her lisinopril to 20mg daily. I will see her\nagain in three months.\n\nWarm regards,\nDr. Chen\n",
+  "expected": {
+    "is_denial_letter": false
+  }
+}

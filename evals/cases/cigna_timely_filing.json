@@ -1,0 +1,16 @@
+{
+  "document": "Cigna Healthcare\nNational Appeals Organization\n\nCLAIM DENIAL NOTICE\nDate: 2026-03-11\n\nPatient: Theo Nakamura\nMember ID: U8837120994\nClaim Number: CIG2026031177\nDate of Service: 2025-01-15\nCPT: 99215\nBilled Amount: $410.00\n\nThe claim is denied. Reason: submitted after the timely filing limit for this\nplan. Denial Code: 29.\n\nYou may appeal within 180 days of this notice.\n",
+  "expected": {
+    "payer_name": "Cigna",
+    "claim_number": "CIG2026031177",
+    "member_id": "U8837120994",
+    "patient_name": "Theo Nakamura",
+    "denial_category": "timely_filing",
+    "denial_codes": [
+      "29"
+    ],
+    "total_billed_amount": 410.0,
+    "appeal_deadline_days": 180,
+    "is_denial_letter": true
+  }
+}

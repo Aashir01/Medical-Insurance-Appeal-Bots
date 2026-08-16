@@ -308,3 +308,5 @@ def test_health_endpoint_reports_configuration(client):
     assert body["status"] == "ok"
     assert body["phi_encryption"] == "enabled"
     assert body["llm_provider"] == "deterministic"
+    # The schema was built by Alembic, so health must report it as current.
+    assert body["schema_current"] is True

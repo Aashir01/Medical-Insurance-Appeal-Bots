@@ -15,23 +15,34 @@ import pytest
 from cryptography.fernet import Fernet
 
 # Environment must be configured before app modules read settings at import time.
-_TMPDIR = tempfile.mkdtemp(prefix="mia-tests-")
-os.environ.update(
-    {
-        "ENVIRONMENT": "test",
-        "DATABASE_URL": f"sqlite:///{_TMPDIR}/test.db",
-        "PHI_ENCRYPTION_KEY": Fernet.generate_key().decode(),
-        "SESSION_SECRET": "test-secret-not-for-production",
-        "LLM_PROVIDER": "deterministic",
-        "DEBUG": "false",
-    }
-)
+#
+# This block is guarded because this file is imported twice: once by pytest as
+# `conftest`, and again as `tests.conftest` when a test module does
+# `from tests.conftest import ...`. Without the guard the second import minted a
+# second temp directory and repointed DATABASE_URL, so Alembic migrated one
+# database while the app used another -- and the schema looked mysteriously
+# absent.
+if not os.environ.get("MIA_TEST_ENV_READY"):
+    _TMPDIR = tempfile.mkdtemp(prefix="mia-tests-")
+    os.environ.update(
+        {
+            "ENVIRONMENT": "test",
+            "DATABASE_URL": f"sqlite:///{_TMPDIR}/test.db",
+            "PHI_ENCRYPTION_KEY": Fernet.generate_key().decode(),
+            "SESSION_SECRET": "test-secret-not-for-production",
+            "LLM_PROVIDER": "deterministic",
+            "DEBUG": "false",
+            "MIA_TEST_ENV_READY": "1",
+        }
+    )
 
 from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import text  # noqa: E402
 
 from app.config import get_settings  # noqa: E402
 from app.db import Base, engine  # noqa: E402
 from app.main import create_app  # noqa: E402
+from app.services import ratelimit  # noqa: E402
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures"
 
@@ -43,13 +54,54 @@ def _settings_cache_cleared():
 
 
 @pytest.fixture
-def client():
+def database():
+    """A clean schema. Use directly for tests that need no HTTP client.
+
+    Built with create_all (fast) and then stamped at the Alembic head so
+    `schema_is_current()` reports honestly. The migrations themselves are
+    exercised end-to-end in tests/test_migrations.py against their own database
+    -- running them per test costs seconds and buys nothing.
+    """
     Base.metadata.drop_all(bind=engine)
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
     Base.metadata.create_all(bind=engine)
+    engine.dispose()
+    _alembic("stamp", "head")
+    engine.dispose()
+
+    ratelimit.reset()
+    yield
+    Base.metadata.drop_all(bind=engine)
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
+
+
+@pytest.fixture
+def client(database):
     app = create_app()
     with TestClient(app) as test_client:
         yield test_client
-    Base.metadata.drop_all(bind=engine)
+
+
+def _alembic(*args: str) -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    root = Path(__file__).resolve().parent.parent
+    config = Config(str(root / "alembic.ini"))
+    config.set_main_option("script_location", str(root / "migrations"))
+    config.attributes["configure_logger"] = False
+    getattr(command, args[0])(config, *args[1:])
+
+
+def run_jobs(limit: int = 50) -> int:
+    """Drain the background queue -- the test-side equivalent of the worker."""
+    from app.db import SessionLocal
+    from app.services.jobs import drain
+
+    with SessionLocal() as db:
+        return drain(db, limit=limit)
 
 
 ADMIN = {
@@ -151,15 +203,13 @@ def denial_bytes() -> bytes:
 
 
 def upload_denial(test_client, content: bytes | None = None, filename: str = "denial.txt"):
-    """Upload a denial and wait for the background pipeline to finish.
-
-    TestClient runs BackgroundTasks synchronously before returning, so the
-    appeal is already processed by the time this returns.
-    """
+    """Upload a denial and run the queued pipeline job to completion."""
     response = test_client.post(
         "/api/appeals",
         files={"file": (filename, content or DENIAL_LETTER.encode("utf-8"), "text/plain")},
     )
     assert response.status_code == 201, response.text
     appeal_id = response.json()["id"]
+    # The pipeline is queued, not inline -- run it the way the worker would.
+    run_jobs()
     return test_client.get(f"/api/appeals/{appeal_id}").json()

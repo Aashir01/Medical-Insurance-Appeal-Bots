@@ -98,11 +98,13 @@ def draft_prompt(
     retrieved_context: str,
     clinic_block: str,
     clinical_summary: str | None,
+    playbook: str = "",
 ) -> str:
     clinical = clinical_summary.strip() if clinical_summary else (
         "None supplied. Use bracketed placeholders for any clinical detail the "
         "argument requires."
     )
+    history = playbook.strip() or "No outcome history available."
     return f"""\
 Draft the appeal letter.
 
@@ -125,4 +127,8 @@ Draft the appeal letter.
 <retrieved_authorities>
 {retrieved_context}
 </retrieved_authorities>
+
+<outcome_history>
+{history}
+</outcome_history>
 """

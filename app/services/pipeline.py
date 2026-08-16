@@ -11,8 +11,12 @@ from app.agents.graph import run_pipeline
 from app.agents.llm import get_provider
 from app.db import SessionLocal
 from app.models import Appeal, AppealStatus, Clinic, Document
+from app.services import deadlines
+from app.services.jobs import handler
 
 logger = logging.getLogger(__name__)
+
+JOB_KIND = "appeal.process"
 
 
 def clinic_block(clinic: Clinic) -> str:
@@ -28,13 +32,21 @@ def clinic_block(clinic: Clinic) -> str:
     return "\n".join(lines)
 
 
+@handler(JOB_KIND)
+def process_appeal_job(db: Session, payload: dict) -> None:
+    """Job entrypoint. Exceptions propagate so the queue can retry."""
+    appeal_id = payload["appeal_id"]
+    _process(db, appeal_id, payload.get("clinical_summary"))
+
+
 def process_appeal(appeal_id: str, clinical_summary: str | None = None) -> None:
-    """Background entrypoint. Owns its own DB session and never raises."""
+    """Direct (non-queued) entrypoint, used by the demo seeder and tests."""
     db = SessionLocal()
     try:
         _process(db, appeal_id, clinical_summary)
-    except Exception:  # noqa: BLE001 - background task must not crash the worker
+    except Exception:  # noqa: BLE001 - direct callers must not crash
         logger.exception("Pipeline crashed for appeal %s", appeal_id)
+        db.rollback()
         _mark_failed(db, appeal_id, "An internal error occurred while processing this appeal.")
     finally:
         db.close()
@@ -59,9 +71,15 @@ def _process(db: Session, appeal_id: str, clinical_summary: str | None) -> None:
         logger.warning("Appeal %s vanished before processing", appeal_id)
         return
 
-    # Authorized/submitted appeals are immutable: re-running the pipeline would
-    # replace text a clinician already signed off on.
-    if appeal.status in (AppealStatus.authorized, AppealStatus.submitted):
+    # Authorized/submitted/resolved appeals are immutable: re-running the
+    # pipeline would replace text a clinician already signed off on.
+    if appeal.status not in (
+        AppealStatus.uploaded,
+        AppealStatus.processing,
+        AppealStatus.needs_review,
+        AppealStatus.failed,
+        AppealStatus.rejected,
+    ):
         logger.warning("Refusing to reprocess appeal %s in status %s", appeal_id, appeal.status)
         return
 
@@ -97,8 +115,15 @@ def _process(db: Session, appeal_id: str, clinical_summary: str | None) -> None:
         appeal.payer_name = _clip(extraction.get("payer_name"), 160)
         codes = extraction.get("denial_codes") or []
         appeal.denial_code = _clip(codes[0] if codes else None, 40)
+        appeal.denial_category = _clip(extraction.get("denial_category"), 60)
         appeal.billed_amount = _as_float(extraction.get("total_billed_amount"))
         appeal.appeal_deadline = _clip(extraction.get("appeal_deadline"), 32)
+
+        # Resolve the filing deadline to a real timestamp so it can be tracked
+        # and alerted on. A missed window is unrecoverable.
+        resolved = deadlines.resolve(extraction)
+        appeal.appeal_deadline_at = resolved.due_at
+        appeal.deadline_source = resolved.source
 
     if state.get("error"):
         appeal.status = AppealStatus.failed

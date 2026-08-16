@@ -13,8 +13,11 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
 from app.db import SessionLocal, init_db
-from app.routers import appeals, auth, knowledge, system
+from app.routers import appeals, auth, billing, knowledge, system
 from app.security import SESSION_COOKIE
+
+# Registers the @handler job kinds so the web process can enqueue them.
+from app.services import maintenance, pipeline  # noqa: F401  (import for side effects)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -79,6 +82,7 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)
     app.include_router(appeals.router)
     app.include_router(knowledge.router)
+    app.include_router(billing.router)
     app.include_router(system.router)
 
     # ---------------------------------------------------------------- middleware

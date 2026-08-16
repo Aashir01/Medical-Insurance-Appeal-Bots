@@ -64,6 +64,20 @@ const money = (n) =>
     : new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" }).format(n);
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString() : "—");
+const day = (iso) => (iso ? new Date(iso).toLocaleDateString() : "—");
+
+/* Deadline pressure is the number a practice manager acts on, so it rides
+   along in the list rather than hiding in the detail pane. */
+function deadlineChip(a) {
+  if (!a.appeal_deadline_at || ["submitted", "won", "partially_paid", "upheld", "no_response", "withdrawn"].includes(a.status)) {
+    return "";
+  }
+  const d = a.days_to_deadline;
+  const risk = a.deadline_risk || "unknown";
+  if (risk === "comfortable" || risk === "unknown") return "";
+  const label_ = d < 0 ? "OVERDUE " + Math.abs(d) + "d" : d + "d left";
+  return ' <span class="chip ' + esc(risk) + '">' + esc(label_) + "</span>";
+}
 const label = (s) => String(s || "").replaceAll("_", " ");
 
 // --------------------------------------------------------------------------
@@ -140,14 +154,22 @@ document.querySelectorAll("[data-authtab]").forEach((tab) => {
 $("#login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = new FormData(event.target);
+  const body = { email: form.get("email"), password: form.get("password") };
+  const code = (form.get("mfa_code") || "").toString().trim();
+  if (code) body.mfa_code = code;
   try {
-    state.session = await api("/api/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ email: form.get("email"), password: form.get("password") }),
-    });
+    state.session = await api("/api/auth/login", { method: "POST", body: JSON.stringify(body) });
     showApp();
   } catch (err) {
-    toast(err.message, "error");
+    // The server asks for a second factor by 401 + this message; reveal the
+    // field rather than treating it as a failed sign-in.
+    if (/authenticator app|verification code/i.test(err.message)) {
+      $("#mfa-field").hidden = false;
+      $("#mfa-field").querySelector("input").focus();
+      toast(err.message);
+    } else {
+      toast(err.message, "error");
+    }
   }
 });
 
@@ -189,12 +211,15 @@ async function refreshAll() {
 async function loadStats() {
   try {
     const s = await api("/api/appeals/stats");
+    const deadlinePressure = s.deadlines_expired + s.deadlines_critical;
     $("#stats").innerHTML = [
+      ["Recovered", money(s.total_recovered)],
+      ["Win rate", s.win_rate ? Math.round(s.win_rate * 100) + "%" : "—"],
       ["Awaiting review", s.awaiting_review],
-      ["Total appeals", s.total_appeals],
-      ["Authorized this month", s.authorized_this_month],
-      ["Quota remaining", s.quota_remaining + " / " + s.monthly_quota],
+      ["Awaiting payer", s.awaiting_outcome],
+      ["Deadline risk", deadlinePressure ? deadlinePressure + " urgent" : "clear"],
       ["Open claim value", money(s.potential_recovery)],
+      ["Quota remaining", s.quota_remaining + " / " + s.monthly_quota],
     ]
       .map(
         ([label_, value]) =>
@@ -233,17 +258,18 @@ function renderList() {
       const meta = [
         a.patient_label || "—",
         a.denial_code || "no code",
-        money(a.billed_amount),
+        a.recovered_amount != null ? "recovered " + money(a.recovered_amount) : money(a.billed_amount),
       ]
         .map(esc)
         .join(" · ");
+      const deadline = deadlineChip(a);
       return (
         '<li class="appeal-item' + active + '" data-id="' + esc(a.id) + '">' +
         '<div class="line1"><span class="payer">' +
         esc(a.payer_name || "Unidentified payer") +
         '</span><span class="badge ' + esc(a.status) + '">' + esc(label(a.status)) + "</span></div>" +
         '<div class="meta">' + meta + "</div>" +
-        '<div class="meta">' + esc(when(a.created_at)) + "</div>" +
+        '<div class="meta">' + esc(when(a.created_at)) + deadline + "</div>" +
         "</li>"
       );
     })
@@ -318,6 +344,29 @@ function renderDetail(preservedLetter) {
   if (d.status === "processing" || d.status === "uploaded") {
     notices.push('<div class="notice info">Agents are working on this appeal…</div>');
   }
+  if (d.appeal_deadline_at && !["submitted", "won", "partially_paid", "upheld", "no_response", "withdrawn"].includes(d.status)) {
+    const risk = d.deadline_risk;
+    const kind = risk === "expired" ? "error" : risk === "critical" ? "warn" : "info";
+    notices.push(
+      '<div class="notice ' + kind + '"><strong>Filing deadline ' +
+        esc(day(d.appeal_deadline_at)) + "</strong> — " +
+        (d.days_to_deadline < 0
+          ? "passed " + Math.abs(d.days_to_deadline) + " day(s) ago."
+          : d.days_to_deadline + " day(s) remaining.") +
+        (d.deadline_basis ? '<div class="muted" style="margin-top:.3rem">' + esc(d.deadline_basis) + "</div>" : "") +
+        "</div>"
+    );
+  }
+  if (d.recovered_amount != null) {
+    notices.push(
+      '<div class="notice ok"><strong>Outcome: ' + esc(label(d.status)) + "</strong> — recovered " +
+        esc(money(d.recovered_amount)) +
+        (d.payer_decision_date ? " on " + esc(day(d.payer_decision_date)) : "") + "</div>"
+    );
+  }
+  if (d.is_duplicate) {
+    notices.push('<div class="notice warn">Duplicate of an earlier upload — not processed again.</div>');
+  }
 
   const actions = [];
   if (d.status === "needs_review" && d.draft_letter && canAuthorize) {
@@ -331,12 +380,16 @@ function renderDetail(preservedLetter) {
   if (d.status === "authorized") {
     actions.push('<button class="primary" id="btn-submit">Mark submitted</button>');
   }
+  if (d.status === "submitted") {
+    // The single most valuable click in the product: it closes the loop.
+    actions.push('<button class="primary" id="btn-outcome">Record outcome</button>');
+  }
   if (isAuthorized) {
-    actions.push(
-      '<a class="ghost" style="text-decoration:none;padding:.5rem .9rem;border:1px solid var(--border);border-radius:6px" href="/api/appeals/' +
-        encodeURIComponent(d.id) +
-        '/letter.txt">Download letter</a>'
-    );
+    const link = (href, text) =>
+      '<a class="ghost" style="text-decoration:none;padding:.5rem .9rem;border:1px solid var(--border);border-radius:6px" href="' +
+      href + '">' + text + "</a>";
+    actions.push(link("/api/appeals/" + encodeURIComponent(d.id) + "/letter.pdf", "Download PDF"));
+    actions.push(link("/api/appeals/" + encodeURIComponent(d.id) + "/letter.txt", "Plain text"));
   }
   if (!["submitted", "authorized"].includes(d.status)) {
     actions.push('<button class="ghost" id="btn-regenerate">Redraft</button>');
@@ -512,6 +565,8 @@ function bindDetailActions() {
     }
   });
 
+  $("#btn-outcome")?.addEventListener("click", openOutcomeModal);
+
   $("#btn-submit")?.addEventListener("click", async () => {
     try {
       await api("/api/appeals/" + encodeURIComponent(d.id) + "/submit", {
@@ -524,6 +579,46 @@ function bindDetailActions() {
       toast(err.message, "error");
     }
   });
+}
+
+function openOutcomeModal() {
+  const modal = $("#outcome-modal");
+  const form = $("#outcome-form");
+  form.reset();
+  modal.hidden = false;
+
+  const amount = form.querySelector('[name="recovered_amount"]');
+  const status = form.querySelector('[name="status"]');
+  const syncAmount = () => {
+    const needsAmount = ["won", "partially_paid"].includes(status.value);
+    amount.disabled = !needsAmount;
+    amount.required = needsAmount;
+    amount.parentElement.style.opacity = needsAmount ? "1" : "0.5";
+  };
+  status.onchange = syncAmount;
+  syncAmount();
+
+  $("#outcome-cancel").onclick = () => (modal.hidden = true);
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const data = new FormData(form);
+    const body = { status: data.get("status") };
+    const raw = data.get("recovered_amount");
+    if (raw !== null && String(raw).trim() !== "") body.recovered_amount = Number(raw);
+    const notes = (data.get("notes") || "").toString().trim();
+    if (notes) body.notes = notes;
+    try {
+      await api("/api/appeals/" + encodeURIComponent(state.detail.id) + "/outcome", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      modal.hidden = true;
+      toast("Outcome recorded", "ok");
+      refreshAll();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  };
 }
 
 const ATTESTATION =
@@ -587,6 +682,52 @@ $("#upload-form").addEventListener("submit", async (event) => {
   } finally {
     button.disabled = false;
     button.textContent = "Upload & draft appeal";
+  }
+});
+
+$("#batch-form")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const data = new FormData();
+  for (const file of form.querySelector('input[type="file"]').files) {
+    data.append("files", file);
+  }
+  const button = form.querySelector("button");
+  button.disabled = true;
+  try {
+    const result = await api("/api/appeals/batch", { method: "POST", body: data });
+    toast(
+      result.created.length + " queued, " + result.duplicates.length +
+        " duplicate, " + result.failed.length + " failed",
+      result.failed.length ? "" : "ok"
+    );
+    form.reset();
+    refreshAll();
+  } catch (err) {
+    toast(err.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#remittance-form")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const data = new FormData(form);
+  const button = form.querySelector("button");
+  button.disabled = true;
+  try {
+    const result = await api("/api/appeals/remittance", { method: "POST", body: data });
+    toast(
+      result.denials_found + " denial(s) found, " + result.appeals_created + " appeal(s) opened",
+      "ok"
+    );
+    form.reset();
+    refreshAll();
+  } catch (err) {
+    toast(err.message, "error");
+  } finally {
+    button.disabled = false;
   }
 });
 

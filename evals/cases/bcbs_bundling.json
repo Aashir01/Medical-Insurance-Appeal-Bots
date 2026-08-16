@@ -1,0 +1,16 @@
+{
+  "document": "Blue Cross Blue Shield\nProvider Correspondence\n\nREMITTANCE DENIAL EXPLANATION\nDate: 2026-01-19\n\nPatient: Owen Brackett\nMember ID: BCB77120044\nClaim Number: BCBS0119260044\nDate of Service: 2026-01-04\nCPT: 11042\nBilled Amount: $625.00\n\nThis service has been denied as it is bundled and incidental to the primary\nprocedure billed on the same date. Denial Code: 97.\n\nAppeals may be filed within 90 days.\n",
+  "expected": {
+    "payer_name": "Blue Cross Blue Shield",
+    "claim_number": "BCBS0119260044",
+    "member_id": "BCB77120044",
+    "patient_name": "Owen Brackett",
+    "denial_category": "coding_bundling",
+    "denial_codes": [
+      "97"
+    ],
+    "total_billed_amount": 625.0,
+    "appeal_deadline_days": 90,
+    "is_denial_letter": true
+  }
+}

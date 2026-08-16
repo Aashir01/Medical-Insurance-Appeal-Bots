@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tests.conftest import DENIAL_LETTER, upload_denial
+from tests.conftest import DENIAL_LETTER, run_jobs, upload_denial
 
 
 def test_full_pipeline_produces_a_reviewable_appeal(admin_client):
@@ -109,14 +109,22 @@ def test_regenerate_reruns_the_pipeline(admin_client):
         json={"clinical_summary": "Patient completed 8 weeks of physical therapy without relief."},
     )
     assert response.status_code == 200
+    assert response.json()["status"] == "processing"
+
+    run_jobs()
     refreshed = admin_client.get(f"/api/appeals/{appeal['id']}").json()
     assert refreshed["status"] == "needs_review"
     assert refreshed["draft_letter"]
 
 
 def test_stats_reflect_pipeline_activity(admin_client):
+    # Distinct claim numbers: identical uploads are now deduplicated.
     upload_denial(admin_client)
-    upload_denial(admin_client)
+    upload_denial(
+        admin_client,
+        DENIAL_LETTER.replace("CLM2026030418", "CLM2026030419").encode(),
+        filename="second.txt",
+    )
     stats = admin_client.get("/api/appeals/stats").json()
 
     assert stats["total_appeals"] == 2

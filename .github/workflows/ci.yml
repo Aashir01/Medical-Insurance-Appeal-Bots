@@ -26,6 +26,14 @@ jobs:
         # no API key and no PHI are needed in CI.
         run: python -m pytest tests/ -q
 
+      - name: Check migrations match the models
+        # Fails if someone edited models.py without generating a migration.
+        run: python -m pytest tests/test_migrations.py -q
+
+      - name: Score extraction accuracy
+        # Offline scoring only -- a floor against prompt/schema regressions.
+        run: python evals/run_eval.py --threshold 0.9
+
   docker:
     runs-on: ubuntu-latest
     steps:

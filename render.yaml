@@ -11,6 +11,7 @@ services:
     dockerfilePath: ./Dockerfile
     plan: standard
     healthCheckPath: /readyz
+    preDeployCommand: alembic upgrade head
     envVars:
       - key: ENVIRONMENT
         value: production
@@ -31,6 +32,44 @@ services:
       - key: PHI_ENCRYPTION_KEY
         sync: false
       - key: ANTHROPIC_API_KEY
+        sync: false
+
+  # The web service only queues pipeline work; this runs it.
+  - type: worker
+    name: appeals-worker
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerCommand: python -m app.worker
+    plan: starter
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: appeals-db
+          property: connectionString
+      - key: LLM_PROVIDER
+        value: anthropic
+      - key: PHI_ENCRYPTION_KEY
+        sync: false
+      - key: SESSION_SECRET
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+
+  # Deadline alerts, payer follow-ups, retention sweep.
+  - type: cron
+    name: appeals-sweeps
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerCommand: python -m app.worker --sweep
+    schedule: "0 * * * *"
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: appeals-db
+          property: connectionString
+      - key: PHI_ENCRYPTION_KEY
+        sync: false
+      - key: SESSION_SECRET
         sync: false
 
 databases:

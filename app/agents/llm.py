@@ -43,11 +43,24 @@ class LLMProvider(Protocol):
     name: str
 
     def structured(
-        self, *, system: str, prompt: str, schema: type[T], effort: str | None = None
+        self,
+        *,
+        system: str,
+        prompt: str,
+        schema: type[T],
+        effort: str | None = None,
+        model: str | None = None,
     ) -> LLMResult:
         """Return an instance of ``schema`` populated by the model."""
 
-    def text(self, *, system: str, prompt: str, effort: str | None = None) -> LLMResult:
+    def text(
+        self,
+        *,
+        system: str,
+        prompt: str,
+        effort: str | None = None,
+        model: str | None = None,
+    ) -> LLMResult:
         """Return free-form text."""
 
 
@@ -89,18 +102,43 @@ class AnthropicProvider:
             or 0,
         }
 
+    def _system_blocks(self, system: str) -> list[dict] | str:
+        """Render the system prompt, caching it when it is worth caching.
+
+        The system prompts here are stable across every call, so marking the
+        block cacheable turns repeat runs into cache reads at ~0.1x input price.
+        Opus 5's minimum cacheable prefix is 512 tokens; shorter prompts simply
+        do not cache, with no error and no penalty, so the marker is safe to set
+        unconditionally.
+        """
+        if not self._settings.anthropic_prompt_caching:
+            return system
+        return [
+            {
+                "type": "text",
+                "text": system,
+                "cache_control": {"type": "ephemeral"},
+            }
+        ]
+
     def structured(
-        self, *, system: str, prompt: str, schema: type[T], effort: str | None = None
+        self,
+        *,
+        system: str,
+        prompt: str,
+        schema: type[T],
+        effort: str | None = None,
+        model: str | None = None,
     ) -> LLMResult:
         response = self._client.messages.parse(
-            model=self._model,
+            model=model or self._model,
             max_tokens=self._settings.anthropic_max_tokens,
             # Adaptive thinking is the only supported mode on Opus 5; the model
             # decides how much to think per request. Depth is tuned via effort.
             thinking={"type": "adaptive"},
             output_config={"effort": self._effort(effort)},
             output_format=schema,
-            system=system,
+            system=self._system_blocks(system),
             messages=[{"role": "user", "content": prompt}],
         )
         if response.stop_reason == "refusal":
@@ -113,15 +151,22 @@ class AnthropicProvider:
             )
         return LLMResult(value=parsed, model=response.model, usage=self._usage(response))
 
-    def text(self, *, system: str, prompt: str, effort: str | None = None) -> LLMResult:
+    def text(
+        self,
+        *,
+        system: str,
+        prompt: str,
+        effort: str | None = None,
+        model: str | None = None,
+    ) -> LLMResult:
         # Streamed so a long letter cannot trip an HTTP idle timeout; the helper
         # reassembles the full message for us.
         with self._client.messages.stream(
-            model=self._model,
+            model=model or self._model,
             max_tokens=self._settings.anthropic_max_tokens,
             thinking={"type": "adaptive"},
             output_config={"effort": self._effort(effort)},
-            system=system,
+            system=self._system_blocks(system),
             messages=[{"role": "user", "content": prompt}],
         ) as stream:
             response = stream.get_final_message()
@@ -166,14 +211,27 @@ class DeterministicProvider:
     name = "deterministic"
 
     def structured(
-        self, *, system: str, prompt: str, schema: type[T], effort: str | None = None
+        self,
+        *,
+        system: str,
+        prompt: str,
+        schema: type[T],
+        effort: str | None = None,
+        model: str | None = None,
     ) -> LLMResult:
         from app.agents import heuristics
 
         payload = heuristics.build(schema, prompt)
         return LLMResult(value=schema.model_validate(payload), model="deterministic-v1")
 
-    def text(self, *, system: str, prompt: str, effort: str | None = None) -> LLMResult:
+    def text(
+        self,
+        *,
+        system: str,
+        prompt: str,
+        effort: str | None = None,
+        model: str | None = None,
+    ) -> LLMResult:
         from app.agents import heuristics
 
         return LLMResult(value=heuristics.compose_letter(prompt), model="deterministic-v1")

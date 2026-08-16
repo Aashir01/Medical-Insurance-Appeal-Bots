@@ -1,4 +1,4 @@
-.PHONY: help install dev test lint run demo docker seed keys clean
+.PHONY: help install dev test lint run worker sweep migrate migration demo docker seed keys eval rotate clean
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
@@ -17,6 +17,24 @@ test:  ## Run the test suite
 
 run:  ## Run the dev server on :8000 (reload enabled)
 	.venv/bin/uvicorn app.main:app --reload --port 8000
+
+worker:  ## Run the background worker (required: the web process only queues)
+	.venv/bin/python -m app.worker
+
+sweep:  ## Run deadline alerts, follow-ups, and the retention sweep once
+	.venv/bin/python -m app.worker --sweep
+
+migrate:  ## Apply database migrations
+	.venv/bin/alembic upgrade head
+
+migration:  ## Generate a migration from model changes (make migration m="add x")
+	.venv/bin/alembic revision --autogenerate -m "$(m)"
+
+eval:  ## Score extraction accuracy against the labelled cases
+	.venv/bin/python evals/run_eval.py
+
+rotate:  ## Re-encrypt PHI under a new key (see docs/HIPAA.md)
+	.venv/bin/python scripts/rotate_key.py --dry-run
 
 demo:  ## Reset the local DB and load a demo clinic with sample denials
 	.venv/bin/python scripts/seed_demo.py
