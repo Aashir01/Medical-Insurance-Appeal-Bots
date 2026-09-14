@@ -11,11 +11,48 @@ deployment before real Protected Health Information (PHI) is processed.
 
 ---
 
+## Who is who
+
+This is **self-hosted software**. That changes the legal picture more than any
+technical control in this document, so it belongs first.
+
+| Party | Role | Agreements they sign |
+|---|---|---|
+| The medical practice | **Covered entity** | — |
+| The billing company running this install | **Business associate** of the practice | BAA with each practice; BAA with each of *its* downstream vendors |
+| Anthropic, your host, your database, your fax and mail vendors | **Subcontractors** of the billing company | BAA with the billing company |
+| Whoever wrote this software | **Not a business associate** — see below | A software licence, not a BAA |
+
+A software vendor that licenses code and never accesses PHI is not a business
+associate. That is the whole reason this ships as something you install rather
+than something you log into: the operator holds the database, the encryption
+key, the model credentials, and the fax account, and the vendor holds none of
+them.
+
+**The position is conditional, and the condition is access.** It survives only
+while the vendor never receives PHI. It ends the first time someone emails a log
+file, shares a screen showing a patient record, restores a production database
+into a debugging session, or grants a support engineer a login. If any of that
+is going to happen, the vendor *is* a business associate and needs a BAA — the
+"conduit exception" does not cover software vendors with access to data.
+
+`scripts/support_bundle.py` exists to keep the condition true: it produces
+diagnostics with configuration, versions, queue health, and counts, and refuses
+to write anything that reads as prose. `tests/test_support_bundle.py` seeds a
+database with realistic patient data and fails the build if any of it appears in
+a bundle. Send that; never send logs.
+
+There is no telemetry, licence check, or phone-home in this codebase.
+`docs/INSTALL.md` §10 lists the commands to verify that rather than take it on
+trust.
+
+---
+
 ## The short version: what you must do before real PHI touches this
 
 | # | Action | Why |
 |---|--------|-----|
-| 1 | **Sign a Business Associate Agreement with every downstream vendor** — hosting, database, LLM provider, OCR provider, fax vendor, mail relay, error tracking, log aggregation. | You become a Business Associate of the practice. Every party you pass PHI to must be under a BAA with you (45 C.F.R. § 164.308(b)). Stripe is the one exception here — it never receives PHI (see *Where PHI flows*). |
+| 1 | **Sign a Business Associate Agreement with every downstream vendor you pass PHI to** — hosting, database, LLM provider, OCR provider, fax vendor, mail relay, error tracking, log aggregation. | You are a Business Associate of the practice, so every subcontractor you hand PHI to needs a BAA with you (45 C.F.R. § 164.308(b)). Stripe is the exception — it never receives PHI (see *Where PHI flows*). The software vendor is not on this list, and keeping it that way is covered under *Who is who*. |
 | 2 | **Enable zero data retention on your Anthropic organisation** before setting `LLM_PROVIDER=anthropic`. | Denial text is PHI. Under ZDR, inputs and outputs are not retained after the response. This is an account-level setting requested from Anthropic — it is *not* a request parameter, and no code change here can substitute for it. |
 | 3 | **Set `PHI_ENCRYPTION_KEY`** and store it in a real secrets manager. | Without it, PHI columns are written in plaintext. The app refuses to boot in production without it. |
 | 4 | **Use Postgres with encryption at rest, private networking, and automated backups.** | SQLite is a development convenience only; production config validation rejects it. |
@@ -148,6 +185,9 @@ practice browser ──TLS──▶ this service ──▶ Postgres (encrypted c
                               │
                               ├──▶ local OCR (tesseract) [stays in your container]
                               │
+                              ├──▶ fax vendor            [PHI: the appeal letter]
+                              │    Requires: BAA. Optional -- unset by default
+                              │
                               ├──▶ SMTP relay            [no PHI in alert bodies,
                               │                           but still needs a BAA]
                               │
@@ -156,8 +196,15 @@ practice browser ──TLS──▶ this service ──▶ Postgres (encrypted c
                               └──▶ policy corpus         [no PHI: public regulatory text]
 ```
 
-Two vendors added by the operational features are deliberately kept off the PHI
-path, but read the caveats:
+The fax vendor is squarely **on** the PHI path when you enable it: an appeal
+letter names the patient, the claim, and the clinical argument. It is unset by
+default, needs a BAA, and the credentials are the operator's. What it does not
+receive is metadata it has no use for — the job subject is the internal appeal
+reference, deliberately not the claim number, so the vendor's own logs are not a
+second place PHI comes to rest.
+
+The other two vendors are deliberately kept off the PHI path, but read the
+caveats:
 
 - **SMTP.** Deadline and follow-up alerts carry a payer name, an amount, a
   deadline, and an appeal link — no patient names, no clinical detail
@@ -182,6 +229,32 @@ Two deliberate design choices reduce the blast radius:
 
 If you enable a hosted OCR provider (LlamaParse, Azure Document Intelligence)
 for faxed scans, that vendor joins the PHI path and needs its own BAA.
+
+---
+
+## De-identification — § 164.514(b)
+
+Improving the extractor means scoring it against real denials, and real denials
+are PHI. `scripts/deidentify.py` does the mechanical part of Safe Harbor: it
+finds the 18 identifier classes and replaces each with a realistic surrogate of
+the same shape, consistently within a document.
+
+Surrogates rather than blackout, deliberately. A letter with `[REDACTED]` where
+the claim number was cannot score an extractor whose job is finding claim
+numbers, so the eval would be worthless and nobody would run it. Clinical
+content — CPT, ICD, denial codes, amounts, the payer's name — is preserved,
+because Safe Harbor removes identifiers, not diagnoses.
+
+**Two things this is not.** It is not a determination that a document is
+de-identified: a regex does not understand a free-text note that names a
+patient's employer, so every output must be read by a human before it leaves
+your environment (`--report` prints exactly what was replaced). And `--shift-dates`,
+which moves dates by a per-document offset so filing-window intervals survive,
+is **not** Safe Harbor — date shifting needs an expert determination under
+§ 164.514(b)(1) or a data use agreement. The default reduces dates to the year.
+
+If you are negotiating for pilot data, negotiate for de-identified letters and
+run this at the practice's side of the boundary, not yours.
 
 ---
 
@@ -234,8 +307,6 @@ does not exist:
   instance limits independently and a restart clears them. That is enough to
   blunt credential stuffing against a single box; it is not a WAF. Put a real
   one in front of `/api/auth/login` before you are worth attacking.
-- **Fax delivery is intentionally unimplemented**; wire a BAA-covered vendor
-  into `app/services/delivery.py`, which is the single seam.
 - **Payer portal submission is not automated**, by design — each payer needs its
   own credentials and terms of use, and scripted portal access often violates
   them. The authorized PDF is produced for a human to file.
@@ -245,14 +316,22 @@ does not exist:
   Postgres snapshots are encrypted, restorable, or purged on the same schedule
   as the retention sweep. Test a restore before you need one.
 
+- **The shipped fax providers are unverified against a live account.** Both
+  were written from published vendor documentation. Run
+  `python -m app.services.fax --check --to <number>` before an appeal depends
+  on one; a wrong field name would otherwise surface as a failed filing.
+
 **Closed since the first release**, and where to verify each: MFA
 (`app/services/mfa.py`), automated retention purge
 (`app/services/maintenance.py`), login and upload rate limiting
 (`app/services/ratelimit.py`), invite-gated registration
 (`app/routers/auth.py`), durable out-of-process job queue
-(`app/services/jobs.py`, `app/worker.py`), and multi-key rotation
-(`app/db.py`, `scripts/rotate_key.py`). `tests/test_infrastructure.py` covers
-them.
+(`app/services/jobs.py`, `app/worker.py`), multi-key rotation
+(`app/db.py`, `scripts/rotate_key.py`), fax delivery
+(`app/services/fax.py`), de-identification (`scripts/deidentify.py`), and
+PHI-free support diagnostics (`scripts/support_bundle.py`).
+`tests/test_infrastructure.py`, `tests/test_fax.py`,
+`tests/test_deidentify.py`, and `tests/test_support_bundle.py` cover them.
 
 ---
 

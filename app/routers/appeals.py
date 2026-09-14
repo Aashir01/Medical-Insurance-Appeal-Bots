@@ -55,7 +55,7 @@ from app.schemas import (
     RemittanceOut,
     SubmitRequest,
 )
-from app.services import billing, deadlines, delivery, edi835, letters, ratelimit
+from app.services import billing, deadlines, delivery, edi835, fax, letters, ratelimit
 from app.services import playbook as playbook_service
 from app.services.jobs import enqueue
 from app.services.pipeline import JOB_KIND
@@ -899,15 +899,37 @@ def submit(
 ) -> AppealDetail:
     """Mark an authorized appeal as submitted to the payer."""
     appeal = _get_appeal(db, appeal_id, principal.clinic_id)
+    clinic = db.get(Clinic, appeal.clinic_id)
+    if clinic is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Clinic not found.")
     try:
         package = delivery.build_package(appeal, payload.channel)
     except delivery.NotAuthorizedError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
+    # Transmit BEFORE recording the submission. An appeal marked filed that was
+    # never actually sent is the one failure the practice cannot detect until
+    # the window has closed.
+    try:
+        sent = delivery.transmit(appeal, clinic, package)
+    except delivery.NotAuthorizedError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except fax.FaxError as exc:
+        audit.record(
+            db, action="appeal.submit_failed", clinic_id=principal.clinic_id,
+            actor_id=principal.id, actor_email=principal.email,
+            resource_type="appeal", resource_id=appeal.id, request=request,
+            detail={"channel": package.channel, "error": str(exc)},
+        )
+        db.commit()
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
     appeal.status = AppealStatus.submitted
     appeal.submitted_at = datetime.now(timezone.utc)
     appeal.submission_channel = package.channel
-    appeal.submission_reference = package.reference
+    # The vendor's id is what the billing office quotes when chasing a delivery
+    # failure, so it wins over our own reference when there is one.
+    appeal.submission_reference = sent.remote_id if sent else package.reference
     appeal.updated_at = appeal.submitted_at
     # Start the follow-up clock. Without this a filed appeal quietly becomes a
     # forgotten one and its outcome is never recorded.
@@ -919,7 +941,11 @@ def submit(
         db, action="appeal.submit", clinic_id=principal.clinic_id, actor_id=principal.id,
         actor_email=principal.email, resource_type="appeal", resource_id=appeal.id,
         request=request,
-        detail={"channel": package.channel, "reference": package.reference},
+        detail={
+            "channel": package.channel,
+            "reference": appeal.submission_reference,
+            "provider": sent.provider if sent else None,
+        },
     )
     db.commit()
     return _detail(db, appeal)

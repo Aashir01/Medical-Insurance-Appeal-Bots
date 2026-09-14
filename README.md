@@ -36,6 +36,16 @@ Built as a single deployable FastAPI service: one image, no build step for the
 frontend, Postgres for storage. It runs as **two processes from the same image**
 — a web process and a worker (see below).
 
+**It is self-hosted, and that is a product decision rather than a packaging
+one.** You run it on your infrastructure, against your database, with your own
+model and fax credentials. There is no telemetry, licence check, or phone-home.
+PHI never reaches whoever wrote the software, which means they are not a
+business associate and there is no BAA to negotiate with them — the agreements
+you need are the ones you already have with your practices, plus the ones you
+sign with your own infrastructure providers. [`docs/HIPAA.md`](docs/HIPAA.md)
+opens with who is who, and [`docs/INSTALL.md`](docs/INSTALL.md) §10 lists the
+commands to verify the claim rather than take it on trust.
+
 ---
 
 ## Quick start (60 seconds, no API key)
@@ -81,6 +91,9 @@ Both routes are configurable (`ANTHROPIC_MODEL_EXTRACT`, `ANTHROPIC_MODEL_DRAFT`
 
 ## Running it properly
 
+Full instructions, written for whoever administers servers at a billing
+company, are in [`docs/INSTALL.md`](docs/INSTALL.md). The short version:
+
 **Two processes, one image.** The web process only *queues* pipeline work; a
 worker executes it. Without a worker running, uploads sit in `uploaded` forever.
 
@@ -98,7 +111,7 @@ make sweep            # python -m app.worker --sweep
 ```
 
 ```bash
-make test             # 119 tests, fully offline
+make test             # 153 tests, fully offline
 make eval             # score extraction accuracy against labelled cases
 make docker           # app + worker + Postgres via docker compose
 make help             # everything else
@@ -178,6 +191,12 @@ gate.
   retention, which is what makes this legal to build.
 - **Celery/Redis → a Postgres job table.** At 10 practices the queue depth is
   trivial; the operational cost of a broker is not.
+- **SaaS → self-hosted.** A hosted product would make the vendor a business
+  associate of every practice downstream, which is a BAA negotiation with each
+  one and an indefinite custody obligation over other people's patient records.
+  Shipping the software instead moves the data, the keys, and the liability to
+  the operator who already holds them. Everything above — local embeddings, a
+  Postgres queue, no build step — is what makes a one-command install credible.
 
 ---
 
@@ -220,6 +239,44 @@ opening a second appeal.
 
 ---
 
+## Filing
+
+An authorized appeal leaves as a PDF on practice letterhead. Two routes:
+
+| Channel | What happens |
+|---|---|
+| `download` (default) | A human uploads it to the payer's portal or sends it from your fax line. Needs no integration and no vendor. |
+| `fax` | The app sends it through **your** fax account. Unset by default. |
+
+```bash
+FAX_PROVIDER=documo
+FAX_FROM_NUMBER=5035550143
+DOCUMO_API_KEY=...
+make faxcheck          # then --to <number> for a real test page
+```
+
+Documo and SRFax ship; adding a third is one class and one `fax.register()`
+call. Both were written from published vendor documentation and have not been
+run against a live account here — `--check` exists so you close that gap on
+your own credentials rather than discovering it on a deadline.
+
+Three things the fax path deliberately does:
+
+- **Sends before recording.** The appeal is marked submitted only after the
+  vendor accepts it. A rejected fax returns 502 and leaves the appeal
+  authorized and still filable, never silently marked as filed.
+- **Stores the vendor's id**, not ours, as the submission reference — it is what
+  the billing office quotes when chasing a delivery failure.
+- **Keeps the claim number out of the job metadata.** The subject line is the
+  internal appeal reference; the letter carries the claim number where the payer
+  actually needs it, and the vendor's logs do not become a second place PHI
+  comes to rest.
+
+Payer **portal** submission is not automated, and that is a decision rather than
+a backlog item — see Known gaps.
+
+---
+
 ## The knowledge base
 
 Ships with 12 summaries of federal appeal authority — ERISA claims procedure,
@@ -256,10 +313,30 @@ python evals/run_eval.py --threshold 0.9         # CI gate
 ```
 
 Fields are weighted by consequence: a wrong `claim_number` means the appeal
-never reaches the claim, so it outweighs `plan_name` sixfold. The bundled cases
-are **synthetic and were written around the offline engine** — a high score
-there measures nothing. Replace them with ~100 real de-identified denials from
-your pilot practices before trusting a number.
+never reaches the claim, so it outweighs `plan_name` sixfold.
+
+The bundled cases are **synthetic and were written around the offline engine**,
+so the score they produce measures nothing. There is no way to fix that except
+real denials, which is what `scripts/deidentify.py` is for:
+
+```bash
+make deid IN=inbox OUT=evals/cases        # or:
+python scripts/deidentify.py inbox/*.pdf --out evals/cases/ --report
+```
+
+It replaces each of the 18 HIPAA identifier classes with a realistic surrogate
+of the same shape — consistently within a document, so re-running it does not
+churn a committed eval set — and leaves clinical content alone. Surrogates
+rather than blackout, because a letter with `[REDACTED]` where the claim number
+was cannot score an extractor whose job is finding claim numbers. `--report`
+prints every replacement so a human can check it, which is not optional: the
+tool matches patterns, not meaning.
+
+Roughly 100 real letters is the point where the number is worth quoting to a
+buyer. Make that the explicit deliverable of the first pilot — near-free access
+in exchange for de-identified letters and a testimonial — and run the tool at
+the practice's side of the boundary, not yours. `docs/HIPAA.md` covers what
+this does and does not let you claim.
 
 ---
 
@@ -335,11 +412,15 @@ hosted.
 Named rather than papered over — see `docs/HIPAA.md` for the full list:
 
 - **Payer portal submission is not automated.** Each payer needs its own
-  credentials, contract, and often a captcha-bearing portal; the authorized PDF
-  is produced for a human to upload or fax. This is a business-development
-  problem before it is an engineering one.
-- **Fax delivery is unimplemented** — wire a BAA-covered vendor
-  (`app/services/delivery.py` is the single seam).
+  credentials, contract, and often a captcha-bearing portal, and scripted
+  access frequently breaches the portal's terms of use. The authorized PDF is
+  produced for a human to upload. This is a business-development problem before
+  it is an engineering one, and treating it as engineering is how you get a
+  brittle scraper and a terminated payer account.
+- **The two shipped fax providers are unverified against live accounts.** Both
+  were written from published vendor API documentation. `make faxcheck` and
+  `python -m app.services.fax --check --to <number>` exist to close that gap on
+  your own account before an appeal depends on it.
 - **No breach-detection alerting.** Ship the audit log to a SIEM.
 - Scanned-fax OCR uses tesseract (bundled in the image); a BAA-covered
   document-intelligence provider will do better on poor-quality faxes.
@@ -355,20 +436,27 @@ app/
   rag/        embedding.py, store.py, seed_corpus.py
   routers/    auth.py, appeals.py, knowledge.py, billing.py, system.py
   services/   pipeline.py, jobs.py (queue), delivery.py (the submission gate),
-              deadlines.py, playbook.py, edi835.py, letters.py (PDF),
-              maintenance.py (sweeps), notifications.py, mfa.py, ratelimit.py,
-              billing.py
+              fax.py (providers), deadlines.py, playbook.py, edi835.py,
+              letters.py (PDF), maintenance.py (sweeps), notifications.py,
+              mfa.py, ratelimit.py, billing.py
   static/     index.html, app.js, styles.css
   worker.py   background worker entrypoint
   models.py   config.py  db.py  security.py  audit.py  deps.py  main.py
 migrations/   alembic environment + versions
-tests/        119 tests: HITL, pipeline, security/tenancy, retrieval,
-              outcomes, infrastructure (queue/deadlines/835/MFA), migrations
+tests/        153 tests: HITL, pipeline, security/tenancy, retrieval,
+              outcomes, infrastructure (queue/deadlines/835/MFA), fax,
+              de-identification, support bundle, migrations
 evals/        run_eval.py + labelled extraction cases
-docs/HIPAA.md
-scripts/      seed_demo.py, rotate_key.py
+docs/         HIPAA.md (roles, controls, gaps), INSTALL.md (self-hosting)
+scripts/      seed_demo.py, rotate_key.py, deidentify.py, support_bundle.py
 ```
 
 ## License
 
-No license is set. Add one before distributing.
+`LICENSE` is a proprietary all-rights-reserved placeholder. It is deliberately
+not an open-source licence, because this is sold as installed software — but it
+is also not a commercial agreement. **Before you sell a copy, have counsel draw
+up the actual terms**: scope of the licence (per install? per practice served?),
+support obligations, warranty disclaimers, and the limitation of liability. That
+last one matters more here than in ordinary software: the product touches claims
+that carry money and records that carry regulatory exposure.

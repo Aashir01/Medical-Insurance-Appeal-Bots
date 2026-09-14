@@ -21,6 +21,8 @@ langgraph==0.2.60
 # --- document extraction ---
 pypdf==5.1.0
 
+# --- http (fax providers, and the test client) ---
+httpx==0.28.1
+
 # --- test / dev ---
 pytest==8.3.4
-httpx==0.28.1

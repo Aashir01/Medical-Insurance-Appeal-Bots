@@ -1,4 +1,4 @@
-.PHONY: help install dev test lint run worker sweep migrate migration demo docker seed keys eval rotate clean
+.PHONY: help install dev test lint run worker sweep migrate migration demo docker seed keys eval rotate deid support faxcheck clean
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
@@ -35,6 +35,15 @@ eval:  ## Score extraction accuracy against the labelled cases
 
 rotate:  ## Re-encrypt PHI under a new key (see docs/HIPAA.md)
 	.venv/bin/python scripts/rotate_key.py --dry-run
+
+deid:  ## De-identify real denials into eval cases (make deid IN=inbox OUT=evals/cases)
+	.venv/bin/python scripts/deidentify.py $(IN)/* --out $(OUT) --report
+
+support:  ## Collect PHI-free diagnostics to send to your software vendor
+	.venv/bin/python scripts/support_bundle.py --out support-bundle.json
+
+faxcheck:  ## Verify fax credentials against the live vendor
+	.venv/bin/python -m app.services.fax --check
 
 demo:  ## Reset the local DB and load a demo clinic with sample denials
 	.venv/bin/python scripts/seed_demo.py

@@ -1,0 +1,24 @@
+Copyright (c) 2026. All rights reserved.
+
+This software is proprietary. No licence to use, copy, modify, distribute, or
+create derivative works is granted except under a separate written agreement
+signed by the copyright holder.
+
+THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT.
+
+-------------------------------------------------------------------------------
+
+NOTE TO WHOEVER SHIPS THIS
+
+This file is a placeholder, not a commercial agreement. Before selling a copy,
+have counsel draw up the real terms -- at minimum: the scope of the licence
+(per installation, per practice served, per seat), support and update
+obligations, warranty disclaimers, and a limitation of liability.
+
+That last item deserves attention here specifically. The software drafts appeals
+against claims that carry money, and it processes records that carry regulatory
+exposure. The human-in-the-loop gate is what keeps clinical and legal
+responsibility with the licensed professional who authorizes each letter; the
+contract should say so in the same terms the software enforces.

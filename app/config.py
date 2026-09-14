@@ -103,6 +103,20 @@ class Settings(BaseSettings):
     smtp_from: str = "appeals@example.com"
     smtp_use_tls: bool = True
 
+    # --- fax delivery ---
+    # Blank = no fax provider; the 'fax' submission channel refuses to send.
+    # Credentials belong to whoever runs this install, under their own BAA.
+    fax_provider: str = ""            # "" | documo | srfax
+    fax_from_number: str = ""
+    fax_from_email: str = ""          # SRFax requires a sender address
+    fax_cover_page: bool = False      # the letterhead PDF is already a cover
+    fax_timeout_seconds: float = 60.0
+    documo_api_key: str = ""
+    documo_api_base: str = "https://api.documo.com"
+    srfax_access_id: str = ""
+    srfax_access_pwd: str = ""
+    srfax_api_base: str = "https://www.srfax.com/SRF_SecWebSvc.php"
+
     # --- billing (Stripe) ---
     stripe_secret_key: str = ""
     stripe_webhook_secret: str = ""
@@ -153,6 +167,10 @@ class Settings(BaseSettings):
     def email_configured(self) -> bool:
         return bool(self.smtp_host)
 
+    @property
+    def fax_configured(self) -> bool:
+        return (self.fax_provider or "").strip().lower() not in ("", "none")
+
 
 @functools.lru_cache
 def get_settings() -> Settings:
@@ -173,6 +191,11 @@ def get_settings() -> Settings:
             problems.append(
                 "STRIPE_WEBHOOK_SECRET is required when BILLING_ENABLED=true -- "
                 "unverified webhooks let anyone grant themselves a subscription"
+            )
+        if settings.fax_configured and not settings.fax_from_number:
+            problems.append(
+                "FAX_FROM_NUMBER is required when FAX_PROVIDER is set -- payers "
+                "reject faxes with no caller id"
             )
         if problems:
             raise RuntimeError("Invalid production configuration: " + "; ".join(problems))
